@@ -1,0 +1,7 @@
+# King's Indian Defense
+
+Source: https://chess.fandom.com/wiki/King%27s_Indian_Defense
+
+The King's Indian Defense ( to ) is an opening characterized by the following moves, irrespective of order: d4 and c4 by White and ... g6, ... Nf6, and ... Bg7 by Black.    The move ... e6 is also typical in the early stages and may precede any of those moves.   The opening is hypermodern in the sense that Black contests the center with pieces rather than pawns, and the g7 fianchetto  attacks along the long diagonal to contest White's central pawns.
+
+Category:Chess openings

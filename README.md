@@ -28,8 +28,11 @@ restitué sous forme d'explication en langage naturel par le LLM Mistral.
 - [Configuration](#configuration)
 - [Développement local sans Docker](#développement-local-sans-docker)
 - [Indexation et évaluation du RAG](#indexation-et-évaluation-du-rag)
+- [Tests](#tests)
+- [Gestion des erreurs et résilience](#gestion-des-erreurs-et-résilience)
 - [API](#api)
 - [Documentation complémentaire](#documentation-complémentaire)
+- [Perspectives d'évolution](#perspectives-dévolution)
 
 ## Architecture
 
@@ -42,7 +45,12 @@ position jouée et déroule les étapes suivantes :
    si la position appartient à la théorie connue et récupère les coups joués
    par les maîtres.
 2. En parallèle, le nœud `evaluate_position` lance Stockfish pour évaluer la
-   position et proposer un coup.
+   position et proposer un coup. Ce calcul est effectué systématiquement,
+   y compris lorsque la position est déjà théorique : l'objectif est de
+   pouvoir comparer le coup joué en théorie (statistiques de parties de
+   maîtres) à l'évaluation du moteur, et ainsi mettre en évidence les cas où
+   un coup pourtant « dans les livres » n'est pas le plus précis selon
+   Stockfish (variantes anciennes, sacrifices positionnels, etc.).
 3. Si une ouverture nommée est identifiée, l'agent poursuit sa recherche :
    `embed_query` vectorise le nom de l'ouverture avec un modèle
    `sentence-transformers` (Qwen3-Embedding), `search_milvus` recherche par
@@ -58,7 +66,9 @@ position jouée et déroule les étapes suivantes :
 Chaque étape peut échouer indépendamment (API externe indisponible, quota
 dépassé, etc.) sans bloquer les autres : l'agent continue avec les sources
 disponibles et affiche l'erreur propre à chaque étape dans la timeline
-« Étapes de l'agent » du frontend.
+« Étapes de l'agent » du frontend. Voir
+[Gestion des erreurs et résilience](#gestion-des-erreurs-et-résilience) pour
+le détail des mécanismes en place.
 
 ## Prérequis
 
@@ -137,6 +147,66 @@ Le jeu d'évaluation (`scripts/rag_eval_dataset.json`) associe des requêtes
 détail des optimisations appliquées à la recherche vectorielle et leur impact
 mesuré sur ce jeu d'évaluation.
 
+Un échantillon de 9 articles Wikichess (Sicilienne, Ruy Lopez, Gambit Dame,
+Est-indienne, etc.) est fourni dans
+[backend/app/data/wikichess](backend/app/data/wikichess) afin que
+l'indexation dans Milvus soit reproductible sans dépendre d'un accès réseau à
+Wikichess : `python scripts/ingest_wikichess.py --reset` suffit à repeupler la
+collection à partir de ces fichiers.
+
+## Tests
+
+```bash
+cd backend
+pip install -r requirements.txt
+pytest
+```
+
+La suite (`backend/tests/`) couvre :
+
+- des **tests unitaires** sur les fonctions pures et les services isolés :
+  validation de FEN (`chess_utils`), découpage en chunks (`chunking`),
+  métriques de RAG (`rag_metrics`), normalisation des réponses Lichess et
+  gestion des erreurs Stockfish (mocks HTTP/moteur, aucun appel réseau ou
+  binaire requis)
+- des **tests d'intégration** sur le graphe LangGraph (`test_rag_graph.py`) :
+  le graphe complet est exécuté avec de faux services pour vérifier le
+  parallélisme Lichess/Stockfish, le routage conditionnel vers la branche RAG
+  et la dégradation gracieuse quand un service est indisponible
+- des **tests d'intégration HTTP** (`test_routers_*.py`) via le `TestClient`
+  FastAPI : codes de statut (422, 502, 503) et forme des réponses JSON pour
+  les principaux endpoints, services externes remplacés par des doublures.
+
+## Gestion des erreurs et résilience
+
+Chaque service externe est isolé derrière une exception dédiée
+(`LichessError`, `EngineError`, `VectorStoreError`, `EmbeddingError`,
+`YoutubeError`, `RagAnswerError`) et un mécanisme de repli déjà en place :
+
+| Service      | Panne simulée                                     | Comportement actuel                                                                                                                                                                                         |
+| ------------ | ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Lichess      | timeout, 401 (jeton manquant), 429 (quota), 5xx   | Le nœud `lookup_opening` capture l'erreur, renvoie `theoretical=false` et continue le graphe ; l'agent bascule alors en mode « hors théorie » (Stockfish seul, pas de branche RAG)                          |
+| Stockfish    | binaire introuvable, calcul trop long, FEN rejeté | Le nœud `evaluate_position` capture l'erreur et renvoie `evaluation=null` ; l'analyse d'ouverture et le RAG restent disponibles                                                                             |
+| Milvus       | connexion impossible, collection absente          | `VectorStoreError` remonte jusqu'au endpoint (`503`) car sans Wikichess il n'y a pas de RAG à servir ; en streaming SSE, l'étape `search_milvus` est simplement affichée en erreur sans interrompre le flux |
+| YouTube      | clé API absente, quota dépassé (403), timeout     | Le nœud `search_videos` capture l'erreur et renvoie une liste de vidéos vide ; l'explication textuelle est toujours générée sans les vidéos                                                                 |
+| Mistral(LLM) | clé API absente, erreur API                       | `RagAnswerError` est renvoyée comme évènement SSE `llm_error` ; les sources (Wikichess/vidéos) déjà récupérées restent affichées côté frontend                                                              |
+
+Chaque appel réseau a par ailleurs un timeout explicite configurable
+(`LICHESS_TIMEOUT`, `STOCKFISH_TIMEOUT`, `MILVUS_TIMEOUT`,
+`YOUTUBE_TIMEOUT`, `MISTRAL_TIMEOUT`), ce qui évite qu'une dépendance lente
+ne bloque indéfiniment une requête.
+
+Pistes d'amélioration non implémentées à ce stade, mais identifiées :
+
+- **Retries avec backoff** sur les erreurs transitoires (timeout, 5xx) avant
+  d'abandonner le nœud, pour absorber les indisponibilités courtes.
+- **Cache de dernière réponse valide** (ex. dernière évaluation Stockfish ou
+  derniers résultats Lichess pour une position courante) afin de continuer à
+  afficher une information utile même si le service est down au moment de la
+  requête.
+- **Circuit breaker** par service pour éviter de marteler une API en panne
+  prolongée (YouTube/Lichess) et échouer plus vite côté agent.
+
 ## API
 
 Principaux endpoints exposés sous `/api/v1` (documentation interactive
@@ -162,3 +232,23 @@ complète sur `/docs`) :
   système de recherche de position exacte dans les vidéos : extraction de
   frames, détection d'échiquier, conversion en FEN par vision par ordinateur,
   et exposition via un serveur MCP.
+
+## Perspectives d'évolution
+
+- **Historique en base documentaire (MongoDB)** : MongoDB n'est pas utilisé
+  dans la version actuelle. Il aurait pu servir à persister l'historique des
+  parties analysées et les réponses déjà générées par l'agent (FEN jouée,
+  théorie trouvée, évaluation Stockfish, extraits RAG retenus, réponse LLM),
+  pour par exemple retrouver l'analyse d'une position déjà vue sans
+  re-solliciter Lichess/Stockfish/Mistral, ou proposer un suivi de
+  progression au joueur sur plusieurs sessions. Ce choix a été volontairement
+  mis de côté pour concentrer l'effort sur les fonctionnalités principales
+  demandées (orchestration de l'agent, RAG Wikichess, intégration Stockfish
+  et Lichess) ; l'ajout d'un historique persistant reste une évolution
+  naturelle si le produit devait suivre un joueur dans la durée.
+- **Résilience accrue** : retries avec backoff, cache de dernière réponse
+  valide et circuit breaker par service externe (voir
+  [Gestion des erreurs et résilience](#gestion-des-erreurs-et-résilience)).
+- **Analyse vidéo** : voir
+  [docs/etude_faisabilite_analyse_video.md](docs/etude_faisabilite_analyse_video.md)
+  pour la piste d'extraction de position exacte dans une vidéo YouTube.

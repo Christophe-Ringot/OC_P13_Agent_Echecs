@@ -12,7 +12,6 @@ frontend/.angular/
 .env
 *.local
 volumes/
-data/
 .vscode/
 .idea/
 .DS_Store
