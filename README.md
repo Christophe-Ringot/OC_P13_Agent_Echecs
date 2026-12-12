@@ -1,254 +1,225 @@
-# Assistant d'échecs IA
+# Assistant d'échecs : un agent IA pour apprendre les ouvertures
 
-![Angular](https://img.shields.io/badge/Angular-17-DD0031?logo=angular&logoColor=white)
-![TypeScript](https://img.shields.io/badge/TypeScript-5.4-3178C6?logo=typescript&logoColor=white)
-![Tailwind CSS](https://img.shields.io/badge/Tailwind%20CSS-4-06B6D4?logo=tailwindcss&logoColor=white)
+![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-0.115-009688?logo=fastapi&logoColor=white)
-![Python](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)
-![LangGraph](https://img.shields.io/badge/LangGraph-agent-1C3C3C)
-![Milvus](https://img.shields.io/badge/Milvus-vector%20DB-00A1EA)
-![Mistral AI](https://img.shields.io/badge/Mistral%20AI-LLM-FA520F)
-![Stockfish](https://img.shields.io/badge/Stockfish-chess%20engine-769656)
+![LangGraph](https://img.shields.io/badge/LangGraph-1.2-1C3C3C?logo=langgraph&logoColor=white)
+![Milvus](https://img.shields.io/badge/Milvus-2.4-00A1EA)
+![Mistral AI](https://img.shields.io/badge/Mistral_AI-Nemo-FA520F?logo=mistralai&logoColor=white)
+![Stockfish](https://img.shields.io/badge/Stockfish-moteur_d'échecs-769656)
+![Angular](https://img.shields.io/badge/Angular-17-DD0031?logo=angular&logoColor=white)
 ![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)
 
-Cette application aide un joueur à progresser sur les ouvertures d'échecs.
-Elle affiche un échiquier interactif et, à chaque coup joué, un agent
-analyse la position en s'appuyant sur plusieurs sources : la théorie
-d'ouverture connue (Lichess Opening Explorer), une évaluation moteur
-(Stockfish), une base de connaissances sur les ouvertures interrogée par
-recherche vectorielle (RAG sur des articles Wikichess) et des vidéos
-pédagogiques (YouTube). Le tout est orchestré par un agent LangGraph et
-restitué sous forme d'explication en langage naturel par le LLM Mistral.
+Application qui aide un joueur à **progresser sur les ouvertures d'échecs**. À chaque coup
+joué sur l'échiquier, un agent IA analyse la position : il propose les coups des maîtres,
+l'avis d'un moteur d'échecs, une courte explication et des vidéos pour aller plus loin.
+
+> Projet 13 de la formation **AI Engineer** d'OpenClassrooms : « Mettez en place un
+> Agent IA ».
+> Le scénario (mission pour la Fédération Française des Échecs) est pédagogique.
 
 ## Sommaire
 
+- [Contexte](#contexte)
+- [Résultats](#résultats)
 - [Architecture](#architecture)
-- [Prérequis](#prérequis)
-- [Démarrage rapide (Docker)](#démarrage-rapide-docker)
-- [Configuration](#configuration)
-- [Développement local sans Docker](#développement-local-sans-docker)
-- [Indexation et évaluation du RAG](#indexation-et-évaluation-du-rag)
+- [Démarche](#démarche)
+- [Structure du projet](#structure-du-projet)
+- [Installation](#installation)
+- [Utilisation](#utilisation)
 - [Tests](#tests)
-- [Gestion des erreurs et résilience](#gestion-des-erreurs-et-résilience)
-- [API](#api)
-- [Documentation complémentaire](#documentation-complémentaire)
-- [Perspectives d'évolution](#perspectives-dévolution)
+- [Limites](#limites)
+- [Pistes d'amélioration](#pistes-damélioration)
+
+## Contexte
+
+La Fédération souhaite aider ses jeunes espoirs à préparer les championnats d'Europe. La
+mission consiste à :
+
+1. **Développer** une première version de l'agent, utilisable depuis un échiquier interactif.
+2. **Étudier** la faisabilité d'un second système, capable de retrouver dans une vidéo le
+   moment exact où une position apparaît. Cette partie est une étude, sans développement.
+
+## Résultats
+
+L'application réunit cinq sources d'aide sur un même écran :
+
+| Aide proposée au joueur                 | Source                         |
+| --------------------------------------- | ------------------------------ |
+| Coups joués par les maîtres et résultats | Lichess                       |
+| Évaluation de la position, meilleur coup | Stockfish                     |
+| Articles sur les ouvertures             | Wikichess, cherchés dans Milvus |
+| Explication courte en français          | Mistral, à partir des articles |
+| Vidéos explicatives                     | YouTube                        |
+
+La recherche d'articles a été évaluée sur 27 noms d'ouvertures et de variantes, parmi 50
+extraits :
+
+| Mesure                                                     | Résultat  |
+| ---------------------------------------------------------- | --------- |
+| Le premier extrait porte sur la bonne ouverture            | **100 %** |
+| Extraits de la bonne ouverture retrouvés dans les 5 premiers | **75 %** |
+| Qualité du classement des 5 premiers (NDCG, maximum 1)     | **0,91**  |
+
+Ces scores sont à lire avec prudence : le test est simple, car chaque question contient le
+nom de l'ouverture cherchée. Le détail est dans
+[`rapport_rag.json`](backend/rapport_rag.json).
 
 ## Architecture
 
 ![Schéma d'architecture de l'application](docs/Architecture.png)
 
-Le graphe d'agent (`backend/app/services/rag_graph.py`) reçoit le FEN de la
-position jouée et déroule les étapes suivantes :
+À chaque coup, l'agent suit ce parcours :
 
-1. Le nœud `lookup_opening` interroge le Lichess Opening Explorer pour savoir
-   si la position appartient à la théorie connue et récupère les coups joués
-   par les maîtres.
-2. En parallèle, le nœud `evaluate_position` lance Stockfish pour évaluer la
-   position et proposer un coup. Ce calcul est effectué systématiquement,
-   y compris lorsque la position est déjà théorique : l'objectif est de
-   pouvoir comparer le coup joué en théorie (statistiques de parties de
-   maîtres) à l'évaluation du moteur, et ainsi mettre en évidence les cas où
-   un coup pourtant « dans les livres » n'est pas le plus précis selon
-   Stockfish (variantes anciennes, sacrifices positionnels, etc.).
-3. Si une ouverture nommée est identifiée, l'agent poursuit sa recherche :
-   `embed_query` vectorise le nom de l'ouverture avec un modèle
-   `sentence-transformers` (Qwen3-Embedding), `search_milvus` recherche par
-   similarité cosinus dans Milvus (filtrée sur l'ouverture identifiée) parmi
-   les chunks Wikichess indexés, `search_videos` recherche des vidéos
-   YouTube pertinentes, puis `format_results` trie et met en forme les
-   résultats.
-4. Le frontend reçoit la progression de l'agent via un flux SSE
-   (`/api/v1/agent/stream`), puis demande la synthèse textuelle en streaming
-   au LLM Mistral (`/api/v1/agent/answer/stream`), qui rédige une explication
-   concise à partir des extraits Wikichess retrouvés.
-
-Chaque étape peut échouer indépendamment (API externe indisponible, quota
-dépassé, etc.) sans bloquer les autres : l'agent continue avec les sources
-disponibles et affiche l'erreur propre à chaque étape dans la timeline
-« Étapes de l'agent » du frontend. Voir
-[Gestion des erreurs et résilience](#gestion-des-erreurs-et-résilience) pour
-le détail des mécanismes en place.
-
-## Prérequis
-
-- Docker et Docker Compose
-- Une clé API [Mistral](https://console.mistral.ai/api-keys) (gratuite) pour
-  la synthèse RAG
-- Une clé [YouTube Data API v3](https://console.cloud.google.com/apis/library/youtube.googleapis.com)
-  pour les recommandations vidéo
-- (Optionnel) Un [jeton personnel Lichess](https://lichess.org/account/oauth/token)
-  pour éviter les limites de requêtes anonymes sur l'Opening Explorer
-
-## Démarrage rapide (Docker)
-
-```bash
-cp .env.example .env   # puis renseigner les clés API
-docker compose up -d
+```mermaid
+flowchart LR
+    P[Position jouée] --> L[Lichess<br/>coups des maîtres]
+    P --> S[Stockfish<br/>évaluation]
+    L --> D{Ouverture<br/>reconnue ?}
+    D -- oui --> W[Wikichess<br/>recherche d'articles]
+    W --> Y[YouTube<br/>recherche de vidéos]
+    Y --> M[Mistral<br/>explication]
+    D -- non --> F[Stockfish seul]
 ```
 
-- Frontend : http://localhost:4200
-- Backend : http://localhost:8000 (docs interactives sur `/docs`)
-- Milvus : `localhost:19530` (administration via Attu si besoin)
+Les étapes s'affichent en direct dans l'interface, ce qui permet de voir comment l'agent
+construit sa réponse.
 
-Au premier démarrage, la base vectorielle Milvus est vide : lancez le script
-d'indexation (voir plus bas) avant de jouer un coup, sinon l'agent
-fonctionnera mais sans le RAG Wikichess.
+## Démarche
 
-## Configuration
+### 1. Comprendre la position
 
-Toutes les variables sont définies dans `.env` (voir `backend/app/config.py`
-pour les valeurs par défaut) :
+La position est transmise à l'agent en notation FEN, un format texte standard aux échecs.
+Elle est contrôlée avant toute analyse. Lichess et Stockfish travaillent en parallèle : le
+joueur peut ainsi comparer les habitudes des maîtres et l'avis du moteur.
 
-| Variable                             | Rôle                                                    |
-| ------------------------------------ | ------------------------------------------------------- |
-| `MISTRAL_API_KEY`                    | Génération de la réponse RAG en langage naturel         |
-| `YOUTUBE_API_KEY`                    | Recherche de vidéos pédagogiques par ouverture          |
-| `LICHESS_TOKEN`                      | Jeton optionnel pour l'Opening Explorer                 |
-| `STOCKFISH_PATH` / `STOCKFISH_DEPTH` | Binaire et profondeur d'analyse                         |
-| `MILVUS_HOST` / `MILVUS_PORT`        | Connexion à la base vectorielle                         |
-| `EMBEDDING_MODEL`                    | Modèle `sentence-transformers` utilisé pour l'embedding |
-| `RAG_TOP_K`                          | Nombre de chunks Wikichess remontés par recherche       |
+### 2. Expliquer l'ouverture
 
-## Développement local sans Docker
+Neuf articles de Wikichess sont découpés en extraits et rangés dans Milvus, une base conçue
+pour la recherche par le sens. Mistral rédige ensuite trois phrases au plus, avec l'idée de
+l'ouverture, un plan et un piège à éviter. Il a pour consigne de s'appuyer uniquement sur
+les extraits et de le dire s'ils ne suffisent pas.
 
-```bash
-# Backend
-cd backend
-python -m venv .venv && .venv/Scripts/activate  # ou source .venv/bin/activate
-pip install -r requirements.txt
-uvicorn app.main:app --reload
+### 3. Rester utile en cas de panne
 
-# Frontend
-cd frontend
-npm install
-npm start   # lance tailwind:watch + ng serve en parallèle
+Chaque service a un délai maximal. Si l'un d'eux ne répond pas, l'application affiche
+l'erreur et continue avec les autres :
+
+| Service en panne | Ce qui reste disponible                         |
+| ---------------- | ----------------------------------------------- |
+| Lichess          | l'évaluation de Stockfish                       |
+| Stockfish        | les coups des maîtres, l'explication, les vidéos |
+| Milvus           | les coups des maîtres et l'évaluation           |
+| YouTube          | tout, sauf les vidéos                           |
+| Mistral          | tout, sauf l'explication                        |
+
+### 4. Étudier la recherche dans les vidéos
+
+Le système étudié analyserait les images des vidéos pour reconnaître l'échiquier, puis
+donnerait à l'agent un lien vers le bon passage grâce à un serveur MCP.
+
+| Point étudié          | Conclusion                                                       |
+| --------------------- | ---------------------------------------------------------------- |
+| Faisabilité           | possible, plus simple avec un échiquier affiché à l'écran qu'avec un échiquier filmé |
+| Développement estimé  | 35 à 43 jours, soit 18 000 à 26 000 €                            |
+| Principal coût ensuite | la maintenance, 1 à 2 jours par mois                            |
+| Recommandation        | commencer par exploiter les chapitres des vidéos, presque sans coût, puis faire un essai technique |
+
+Le document complet, avec les risques et le schéma technique, est dans
+l'[étude de faisabilité](docs/etude_faisabilite_analyse_video.md).
+
+## Structure du projet
+
+```text
+├── backend/
+│   ├── app/
+│   │   ├── routers/          # Routes de l'API
+│   │   ├── services/         # Agent, Lichess, Stockfish, Milvus, YouTube, Mistral
+│   │   └── data/wikichess/   # Les neuf articles sur les ouvertures
+│   ├── scripts/              # Indexation des articles et évaluation
+│   ├── tests/
+│   └── rapport_rag.json      # Résultats de l'évaluation
+├── frontend/                 # Interface Angular avec l'échiquier
+├── docs/                     # Schéma d'architecture et étude de faisabilité
+└── docker-compose.yml
 ```
 
-Milvus (et ses dépendances etcd/minio) doivent tourner quelque part
-(localement via `docker compose up -d etcd minio milvus`, ou un cluster
-distant) ; ajustez `MILVUS_HOST`/`MILVUS_PORT` en conséquence.
+## Installation
 
-## Indexation et évaluation du RAG
+Prérequis : Docker, et les clés des services utilisés.
+
+| Variable          | Utilité                                                                        |
+| ----------------- | ------------------------------------------------------------------------------ |
+| `LICHESS_TOKEN`   | [Jeton Lichess](https://lichess.org/account/oauth/token), pour reconnaître les ouvertures |
+| `MISTRAL_API_KEY` | [Clé Mistral](https://console.mistral.ai/api-keys), pour l'explication         |
+| `YOUTUBE_API_KEY` | [Clé YouTube Data v3](https://console.cloud.google.com/apis/library/youtube.googleapis.com), pour les vidéos |
 
 ```bash
-cd backend
-
-# Indexer (ou ré-indexer) les articles Wikichess dans Milvus
-python scripts/ingest_wikichess.py --reset
-
-# Évaluer la qualité de la recherche vectorielle (Hit@K, Recall@K, NDCG@K, MRR)
-python scripts/evaluate_rag.py --k-values 1,3,5 --json rapport_rag.json
+git clone https://github.com/Christophe-Ringot/oc_p13_chess.git
+cd oc_p13_chess
+cp .env.example .env          # puis renseigner les clés
+docker compose up -d --build
 ```
 
-Le jeu d'évaluation (`scripts/rag_eval_dataset.json`) associe des requêtes
-(noms d'ouvertures et de variantes) à l'article Wikichess attendu. Voir
-[docs/rag_recall_improvements.md](docs/rag_recall_improvements.md) pour le
-détail des optimisations appliquées à la recherche vectorielle et leur impact
-mesuré sur ce jeu d'évaluation.
+Au premier lancement, indexer les articles pour que l'agent puisse expliquer les ouvertures :
 
-Un échantillon de 9 articles Wikichess (Sicilienne, Ruy Lopez, Gambit Dame,
-Est-indienne, etc.) est fourni dans
-[backend/app/data/wikichess](backend/app/data/wikichess) afin que
-l'indexation dans Milvus soit reproductible sans dépendre d'un accès réseau à
-Wikichess : `python scripts/ingest_wikichess.py --reset` suffit à repeupler la
-collection à partir de ces fichiers.
+```bash
+docker compose exec backend python scripts/ingest_wikichess.py --reset
+```
+
+## Utilisation
+
+Ouvrir <http://localhost:4200> et jouer un coup. Il est aussi possible de coller une
+position au format FEN, ou de cliquer sur un coup suggéré pour le jouer.
+
+La documentation de l'API est sur <http://localhost:8000/docs>. Les routes principales
+commencent par `/api/v1` :
+
+| Route                       | Rôle                                        |
+| --------------------------- | ------------------------------------------- |
+| `GET /agent/stream`         | Analyse complète, étape par étape           |
+| `GET /agent/{fen}`          | Analyse complète, en une seule réponse      |
+| `POST /agent/answer/stream` | Explication rédigée par Mistral             |
+| `GET /moves/{fen}`          | Coups des maîtres                           |
+| `GET /evaluate/{fen}`       | Évaluation de Stockfish                     |
+| `GET /vector-search`        | Recherche dans les articles                 |
+| `GET /videos/{opening}`     | Recherche de vidéos                         |
+
+Pour relancer l'évaluation de la recherche :
+
+```bash
+docker compose exec backend python scripts/evaluate_rag.py --k-values 1,3,5 --json rapport_rag.json
+```
 
 ## Tests
 
+Les 37 tests couvrent l'API, le parcours de l'agent et la gestion des pannes. Les services
+externes sont simulés, aucune clé n'est donc nécessaire :
+
 ```bash
-cd backend
-pip install -r requirements.txt
-pytest
+docker compose exec backend pytest
 ```
 
-La suite (`backend/tests/`) couvre :
+## Limites
 
-- des **tests unitaires** sur les fonctions pures et les services isolés :
-  validation de FEN (`chess_utils`), découpage en chunks (`chunking`),
-  métriques de RAG (`rag_metrics`), normalisation des réponses Lichess et
-  gestion des erreurs Stockfish (mocks HTTP/moteur, aucun appel réseau ou
-  binaire requis)
-- des **tests d'intégration** sur le graphe LangGraph (`test_rag_graph.py`) :
-  le graphe complet est exécuté avec de faux services pour vérifier le
-  parallélisme Lichess/Stockfish, le routage conditionnel vers la branche RAG
-  et la dégradation gracieuse quand un service est indisponible
-- des **tests d'intégration HTTP** (`test_routers_*.py`) via le `TestClient`
-  FastAPI : codes de statut (422, 502, 503) et forme des réponses JSON pour
-  les principaux endpoints, services externes remplacés par des doublures.
+- **Variantes sans article** : l'agent cherche un article portant exactement le nom donné par
+  Lichess. « Sicilian Defense » est trouvé, mais pas « Sicilian Defense: Najdorf Variation ».
+- **Peu d'ouvertures expliquées** : la base contient neuf articles, certains très courts.
+- **Évaluation partielle** : seule la recherche d'articles est mesurée. La qualité des
+  explications et le choix des vidéos ne le sont pas.
+- **Vidéos générales** : elles portent sur l'ouverture, pas sur la position exacte.
+- **MongoDB non utilisé** : cette base était prévue dans la mission. Elle a été mise de côté
+  pour se concentrer sur l'agent, aucune partie n'est donc enregistrée.
+- **Usage local** : l'application est une démonstration, sans compte utilisateur.
 
-## Gestion des erreurs et résilience
+## Pistes d'amélioration
 
-Chaque service externe est isolé derrière une exception dédiée
-(`LichessError`, `EngineError`, `VectorStoreError`, `EmbeddingError`,
-`YoutubeError`, `RagAnswerError`) et un mécanisme de repli déjà en place :
+- Relier chaque variante à l'article de son ouverture principale.
+- Ajouter des articles et évaluer les explications avec des joueurs.
+- Enregistrer les parties dans MongoDB pour suivre les progrès du joueur.
+- Réessayer automatiquement lorsqu'un service est indisponible un court instant.
+- Utiliser les chapitres des vidéos pour mener le joueur au bon passage.
 
-| Service      | Panne simulée                                     | Comportement actuel                                                                                                                                                                                         |
-| ------------ | ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Lichess      | timeout, 401 (jeton manquant), 429 (quota), 5xx   | Le nœud `lookup_opening` capture l'erreur, renvoie `theoretical=false` et continue le graphe ; l'agent bascule alors en mode « hors théorie » (Stockfish seul, pas de branche RAG)                          |
-| Stockfish    | binaire introuvable, calcul trop long, FEN rejeté | Le nœud `evaluate_position` capture l'erreur et renvoie `evaluation=null` ; l'analyse d'ouverture et le RAG restent disponibles                                                                             |
-| Milvus       | connexion impossible, collection absente          | `VectorStoreError` remonte jusqu'au endpoint (`503`) car sans Wikichess il n'y a pas de RAG à servir ; en streaming SSE, l'étape `search_milvus` est simplement affichée en erreur sans interrompre le flux |
-| YouTube      | clé API absente, quota dépassé (403), timeout     | Le nœud `search_videos` capture l'erreur et renvoie une liste de vidéos vide ; l'explication textuelle est toujours générée sans les vidéos                                                                 |
-| Mistral(LLM) | clé API absente, erreur API                       | `RagAnswerError` est renvoyée comme évènement SSE `llm_error` ; les sources (Wikichess/vidéos) déjà récupérées restent affichées côté frontend                                                              |
+## Auteur
 
-Chaque appel réseau a par ailleurs un timeout explicite configurable
-(`LICHESS_TIMEOUT`, `STOCKFISH_TIMEOUT`, `MILVUS_TIMEOUT`,
-`YOUTUBE_TIMEOUT`, `MISTRAL_TIMEOUT`), ce qui évite qu'une dépendance lente
-ne bloque indéfiniment une requête.
-
-Pistes d'amélioration non implémentées à ce stade, mais identifiées :
-
-- **Retries avec backoff** sur les erreurs transitoires (timeout, 5xx) avant
-  d'abandonner le nœud, pour absorber les indisponibilités courtes.
-- **Cache de dernière réponse valide** (ex. dernière évaluation Stockfish ou
-  derniers résultats Lichess pour une position courante) afin de continuer à
-  afficher une information utile même si le service est down au moment de la
-  requête.
-- **Circuit breaker** par service pour éviter de marteler une API en panne
-  prolongée (YouTube/Lichess) et échouer plus vite côté agent.
-
-## API
-
-Principaux endpoints exposés sous `/api/v1` (documentation interactive
-complète sur `/docs`) :
-
-| Endpoint                    | Description                                                                      |
-| --------------------------- | -------------------------------------------------------------------------------- |
-| `GET /agent/stream?fen=...` | Flux SSE de l'analyse complète d'une position (théorie, évaluation, RAG, vidéos) |
-| `GET /agent/{fen}`          | Équivalent non streamé de l'analyse complète                                     |
-| `POST /agent/answer/stream` | Synthèse LLM en streaming à partir de résultats RAG déjà récupérés               |
-| `GET /moves/{fen}`          | Théorie d'ouverture (Lichess Explorer) pour une position                         |
-| `GET /evaluate/{fen}`       | Évaluation Stockfish d'une position                                              |
-| `GET /vector-search`        | Recherche vectorielle brute (sans filtre d'ouverture) dans Wikichess             |
-| `GET /videos/{opening}`     | Recherche de vidéos YouTube pour une ouverture                                   |
-
-## Documentation complémentaire
-
-- [docs/rag_recall_improvements.md](docs/rag_recall_improvements.md) détaille
-  les optimisations apportées à la recherche vectorielle ainsi que les
-  mesures avant/après.
-- [docs/etude_faisabilite_analyse_video.md](docs/etude_faisabilite_analyse_video.md)
-  est une étude de faisabilité (conception uniquement, non implémentée) sur un
-  système de recherche de position exacte dans les vidéos : extraction de
-  frames, détection d'échiquier, conversion en FEN par vision par ordinateur,
-  et exposition via un serveur MCP.
-
-## Perspectives d'évolution
-
-- **Historique en base documentaire (MongoDB)** : MongoDB n'est pas utilisé
-  dans la version actuelle. Il aurait pu servir à persister l'historique des
-  parties analysées et les réponses déjà générées par l'agent (FEN jouée,
-  théorie trouvée, évaluation Stockfish, extraits RAG retenus, réponse LLM),
-  pour par exemple retrouver l'analyse d'une position déjà vue sans
-  re-solliciter Lichess/Stockfish/Mistral, ou proposer un suivi de
-  progression au joueur sur plusieurs sessions. Ce choix a été volontairement
-  mis de côté pour concentrer l'effort sur les fonctionnalités principales
-  demandées (orchestration de l'agent, RAG Wikichess, intégration Stockfish
-  et Lichess) ; l'ajout d'un historique persistant reste une évolution
-  naturelle si le produit devait suivre un joueur dans la durée.
-- **Résilience accrue** : retries avec backoff, cache de dernière réponse
-  valide et circuit breaker par service externe (voir
-  [Gestion des erreurs et résilience](#gestion-des-erreurs-et-résilience)).
-- **Analyse vidéo** : voir
-  [docs/etude_faisabilite_analyse_video.md](docs/etude_faisabilite_analyse_video.md)
-  pour la piste d'extraction de position exacte dans une vidéo YouTube.
+**Christophe Ringot** : [GitHub](https://github.com/Christophe-Ringot) ·
+[Hugging Face](https://huggingface.co/christophe-ringot)
