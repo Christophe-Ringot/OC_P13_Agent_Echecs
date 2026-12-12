@@ -154,8 +154,8 @@ Prérequis : Docker, et les clés des services utilisés.
 | `YOUTUBE_API_KEY` | [Clé YouTube Data v3](https://console.cloud.google.com/apis/library/youtube.googleapis.com), pour les vidéos |
 
 ```bash
-git clone https://github.com/Christophe-Ringot/oc_p13_chess.git
-cd oc_p13_chess
+git clone https://github.com/Christophe-Ringot/OC_P13_Agent_Echecs.git
+cd OC_P13_Agent_Echecs
 cp .env.example .env          # puis renseigner les clés
 docker compose up -d --build
 ```
